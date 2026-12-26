@@ -562,29 +562,35 @@ describe("useQuickOpen", () => {
       }
     });
 
-    it("reloads when folders change during an in-flight scan", async () => {
+    it.each(["resolves", "rejects"])("skips obsolete folders when a pending scan %s", async (outcome) => {
       vi.mocked(useConnectionStore).mockReturnValue({ connections: [], treeNodes: [] } as any);
-      vi.mocked(getSqlFileFolderPaths).mockReturnValueOnce(["/old"]).mockReturnValue(["/new"]);
+      vi.mocked(getSqlFileFolderPaths).mockReturnValueOnce(["/old", "/obsolete"]).mockReturnValue(["/new"]);
       const oldScan = deferred<Awaited<ReturnType<typeof api.listSqlFilesInFolder>>>();
       vi.mocked(api.listSqlFilesInFolder).mockImplementation((path) => {
         if (path === "/old") return oldScan.promise;
         return Promise.resolve([{ name: "new.sql", path: "/new/new.sql", is_dir: false, children: [] }]);
       });
 
-      const { filteredItems, loadExternalSqlFiles, setQuery } = useQuickOpen();
-      const initialLoad = loadExternalSqlFiles();
-      expect(api.listSqlFilesInFolder).toHaveBeenCalledWith("/old", getSqlFileFilter());
+      const scope = effectScope();
+      try {
+        const { filteredItems, loadExternalSqlFiles, setQuery } = scope.run(() => useQuickOpen())!;
+        const initialLoad = loadExternalSqlFiles();
+        expect(api.listSqlFilesInFolder).toHaveBeenCalledWith("/old", getSqlFileFilter());
 
-      sqlFileFoldersVersion.value++;
-      await nextTick();
-      oldScan.resolve([{ name: "old.sql", path: "/old/old.sql", is_dir: false, children: [] }]);
-      await initialLoad;
+        sqlFileFoldersVersion.value++;
+        await nextTick();
+        if (outcome === "rejects") oldScan.reject(new Error("folder removed"));
+        else oldScan.resolve([{ name: "old.sql", path: "/old/old.sql", is_dir: false, children: [] }]);
+        await initialLoad;
 
-      expect(api.listSqlFilesInFolder).toHaveBeenCalledTimes(2);
-      expect(api.listSqlFilesInFolder).toHaveBeenLastCalledWith("/new", getSqlFileFilter());
-      setQuery(".sql");
-      expect(filteredItems.value.map((item) => item.label)).toContain("new.sql");
-      expect(filteredItems.value.map((item) => item.label)).not.toContain("old.sql");
+        expect(api.listSqlFilesInFolder).toHaveBeenCalledTimes(2);
+        expect(api.listSqlFilesInFolder).toHaveBeenLastCalledWith("/new", getSqlFileFilter());
+        setQuery(".sql");
+        expect(filteredItems.value.map((item) => item.label)).toContain("new.sql");
+        expect(filteredItems.value.map((item) => item.label)).not.toContain("old.sql");
+      } finally {
+        scope.stop();
+      }
     });
   });
 
