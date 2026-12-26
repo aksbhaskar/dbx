@@ -690,8 +690,10 @@ export function useQuickOpen(options: UseQuickOpenOptions = {}) {
         }
         const allEntries: Array<{ entry: SqlFileEntry; rootFolder: string }> = [];
         for (const folderPath of folderPaths) {
+          if (generation !== sqlFilesLoadGeneration) return;
           try {
             const entries = await api.listSqlFilesInFolder(folderPath, getSqlFileFilter());
+            if (generation !== sqlFilesLoadGeneration) return;
             const collected: SqlFileEntry[] = [];
             collectSqlFileEntries(entries, collected);
             const rootName = folderNameFromPath(folderPath);

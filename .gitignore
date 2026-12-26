@@ -3,6 +3,8 @@ openGauss-server/
 node_modules
 .claude/
 .codex/
+.Codex/
+settings.local.json
 .codegraph/
 .cortexkit/
 .workbuddy/
