@@ -25,7 +25,12 @@ vi.mock("@/stores/connectionStore", () => ({
 vi.mock("@/composables/useToast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: "div", DialogContent: "div", DialogHeader: "div", DialogFooter: "div", DialogDescription: "p", DialogTitle: "h2",
+  Dialog: "div",
+  DialogContent: "div",
+  DialogHeader: "div",
+  DialogFooter: "div",
+  DialogDescription: "p",
+  DialogTitle: "h2",
 }));
 vi.mock("@/components/ui/button", () => ({ Button: "button" }));
 
@@ -99,7 +104,10 @@ describe("DataDictionaryDialog catalog requests", () => {
     await settle();
     old.resolve(["stale"]);
     await settle();
-    expect(api.listSchemas.mock.calls).toEqual([["pg", "a"], ["other", "a"]]);
+    expect(api.listSchemas.mock.calls).toEqual([
+      ["pg", "a"],
+      ["other", "a"],
+    ]);
     expect(boxes(1).map((input) => input.closest("label")!.textContent)).toEqual(["a.public"]);
   });
 
@@ -137,7 +145,10 @@ describe("DataDictionaryDialog catalog requests", () => {
     const schemas = databases.map((database) => ({ database, name: "public" }));
     const objects = ["b", "a"].map((database) => ({ database, schema: "public", name: "view" }));
     readProfile.mockResolvedValue(JSON.stringify({ version: 1, databases, schemas, objects, layout: {}, fileName: "" }));
-    api.listTables.mockResolvedValue([{ name: "table", table_type: "TABLE" }, { name: "view", table_type: "VIEW" }]);
+    api.listTables.mockResolvedValue([
+      { name: "table", table_type: "TABLE" },
+      { name: "view", table_type: "VIEW" },
+    ]);
     [...host.querySelectorAll("button")].find((button) => button.textContent === "dataDictionary.loadProfile")!.click();
     await vi.waitFor(() => expect(boxes(1)).toHaveLength(2));
     next().click();

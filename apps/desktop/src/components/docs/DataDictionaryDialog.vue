@@ -493,7 +493,11 @@ async function loadProfile(): Promise<void> {
       if (!nextSchemas || !request.current()) return;
       const wanted = new Set((parsed.schemas ?? []).map(schemaKey));
       for (const item of nextSchemas) item.checked = wanted.has(schemaKey(item));
-      const nextObjects = await loadObjects(request, selected, nextSchemas.filter((item) => item.checked));
+      const nextObjects = await loadObjects(
+        request,
+        selected,
+        nextSchemas.filter((item) => item.checked),
+      );
       if (!nextObjects) return;
       return { nextDatabases, nextSchemas, nextObjects };
     };
@@ -612,7 +616,14 @@ onBeforeUnmount(() => {
             <h3 class="mb-2 text-sm font-medium">{{ t("dataDictionary.schemasHeading") }}</h3>
             <p v-if="schemas.length === 0" class="text-sm text-muted-foreground">{{ t("dataDictionary.noSchemaLevel") }}</p>
             <label v-for="item in schemas" :key="schemaKey(item)" class="flex items-center gap-2 py-1 text-sm">
-              <input v-model="item.checked" type="checkbox" @change="cancelPendingSelection(); resetObjects()" />
+              <input
+                v-model="item.checked"
+                type="checkbox"
+                @change="
+                  cancelPendingSelection();
+                  resetObjects();
+                "
+              />
               <span>{{ item.database }}.{{ item.name }}</span>
             </label>
           </section>
@@ -763,7 +774,17 @@ onBeforeUnmount(() => {
 
       <DialogFooter class="border-t px-4 py-3">
         <span v-if="loading" class="mr-auto self-center text-sm text-muted-foreground">{{ t("dataDictionary.loading") }}</span>
-        <Button v-if="step > 0" type="button" variant="outline" :disabled="!!loading" @click="cancelPendingSelection(); step -= 1">{{ t("dataDictionary.back") }}</Button>
+        <Button
+          v-if="step > 0"
+          type="button"
+          variant="outline"
+          :disabled="!!loading"
+          @click="
+            cancelPendingSelection();
+            step -= 1;
+          "
+          >{{ t("dataDictionary.back") }}</Button
+        >
         <Button v-if="step < 4" type="button" :disabled="!canNext" @click="goNext()">{{ t("dataDictionary.next") }}</Button>
         <Button v-else type="button" :disabled="!!loading || exporting || order.length === 0" @click="exportDictionary()">{{ exporting ? t("dataDictionary.exporting") : t("dataDictionary.start") }}</Button>
       </DialogFooter>
