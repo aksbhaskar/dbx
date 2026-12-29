@@ -26,7 +26,8 @@ export async function saveDataDictionaryFile(suggestedName: string, content: Uin
     const granted = options.grantedPath ?? (await chooseDataDictionaryPath(suggestedName, format));
     if (!granted) return null;
     if (!options.overwrite && (await fs.exists(granted))) throw new DictionaryFileExistsError();
-    await fs.writeFile(granted, content);
+    // A file may appear after the existence check. Enforce the choice at open time too.
+    await fs.writeFile(granted, content, { createNew: !options.overwrite });
     return granted;
   }
 

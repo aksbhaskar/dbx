@@ -32,7 +32,7 @@ describe("saveDataDictionaryFile", () => {
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     expect(writeFile).toHaveBeenCalledTimes(1);
-    expect(writeFile.mock.calls[0]?.[0]).toBe("/granted/shop.pdf");
+    expect(writeFile).toHaveBeenCalledWith("/granted/shop.pdf", bytes, { createNew: false });
     expect(writeFile.mock.calls[0]?.[0]).not.toBe(suggested);
     expect(exists).not.toHaveBeenCalled();
   });
@@ -45,5 +45,19 @@ describe("saveDataDictionaryFile", () => {
 
     await expect(saveDataDictionaryFile("shop-data-dictionary.pdf", new Uint8Array([1]), { overwrite: false })).rejects.toBeInstanceOf(DictionaryFileExistsError);
     expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("requires exclusive creation even if the file appears after checking the granted path", async () => {
+    const save = vi.fn();
+    const writeFile = vi.fn().mockRejectedValue(new Error("already exists"));
+    const exists = vi.fn().mockResolvedValue(false);
+    const { saveDataDictionaryFile } = await loadSaver(save, writeFile, exists);
+    const bytes = new Uint8Array([42]);
+    const grantedPath = "/granted/shop.pdf";
+
+    await expect(saveDataDictionaryFile("shop.pdf", bytes, { overwrite: false, grantedPath })).rejects.toThrow("already exists");
+    expect(save).not.toHaveBeenCalled();
+    expect(exists).toHaveBeenCalledWith(grantedPath);
+    expect(writeFile).toHaveBeenCalledExactlyOnceWith(grantedPath, bytes, { createNew: true });
   });
 });
