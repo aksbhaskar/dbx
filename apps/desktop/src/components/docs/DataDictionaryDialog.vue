@@ -81,6 +81,8 @@ const outputFormat = ref<DictionaryExportFormat>("pdf");
 const previewUrl = ref("");
 let generation = 0;
 let profilePicker = 0;
+let pathPicker = 0;
+let loadedDatabases = new Set<string>();
 let fromProfile = false;
 
 const steps = computed(() => [t("dataDictionary.stepDatabases"), t("dataDictionary.stepObjects"), t("dataDictionary.stepTemplate"), t("dataDictionary.stepLayout"), t("dataDictionary.stepFile")]);
@@ -246,11 +248,17 @@ function applySchemas(next: SchemaChoice[]): void {
     item.checked = firstLoad ? prefilled : previous.has(schemaKey(item));
   }
   if (firstLoad && props.prefillSchema && !next.some((item) => item.checked)) next.forEach((item) => (item.checked = true));
+  commitSchemas(next);
+}
+
+function commitSchemas(next: SchemaChoice[]): void {
+  loadedDatabases = new Set(checkedDatabases.value);
   schemas.value = next;
   schemasReady.value = true;
 }
 
 function cancelPendingSelection(): void {
+  cancelPathPicker();
   profilePicker += 1;
   if (loading.value === "schemas") return;
   generation += 1;
@@ -357,26 +365,45 @@ async function goNext(): Promise<void> {
   if (enteringLayout) await refreshPreview();
 }
 
+function cancelPathPicker(): void {
+  pathPicker += 1;
+  exporting.value = false;
+}
+
+// A path grant belongs to the selection and file options shown when the picker opened.
+watch(
+  [open, () => props.prefillConnectionId, () => props.prefillDatabase, () => props.prefillSchema, () => props.prefillTableNames, () => props.snapshot, dbType, step, loading, order, () => ({ ...layout.value }), outputFormat, outputPath, appendTimestamp, overwrite, continueOnError],
+  cancelPathPicker,
+  { flush: "sync" },
+);
+
 async function browse(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  const path = await chooseDataDictionaryPath(resolveDictionaryExportPath("", outputFileName.value, appendTimestamp.value), outputFormat.value);
-  if (path) outputPath.value = path;
+  if (!isTauriRuntime() || exporting.value) return;
+  const picker = ++pathPicker;
+  try {
+    const path = await chooseDataDictionaryPath(resolveDictionaryExportPath("", outputFileName.value, appendTimestamp.value), outputFormat.value);
+    if (picker === pathPicker && path) outputPath.value = path;
+  } catch (error) {
+    if (picker === pathPicker) exportError.value = t("dataDictionary.exportFailed", { error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 async function exportDictionary(): Promise<void> {
   const connectionId = props.prefillConnectionId;
-  if (!connectionId) return;
+  if (!connectionId || !open.value || loading.value || exporting.value || !orderedObjects.value.length) return;
   if (hasActiveDictionaryExport(connectionId)) {
     exportError.value = t("dataDictionary.alreadyRunning");
     return;
   }
+  const picker = ++pathPicker;
+  profilePicker += 1;
   exporting.value = true;
   exportError.value = null;
   try {
     const format = outputFormat.value;
     const suggested = resolveDictionaryExportPath(withDictionaryFileFormat(outputPath.value, format), outputFileName.value, appendTimestamp.value);
     const path = await chooseDataDictionaryPath(suggested, format);
-    if (!path) return;
+    if (picker !== pathPicker || !path) return;
     // The native dialog grants only the exact path selected by the user.
     if (!path.toLowerCase().endsWith(`.${format}`)) {
       exportError.value = t("dataDictionary.fileExtensionRequired", { extension: format });
@@ -405,9 +432,10 @@ async function exportDictionary(): Promise<void> {
     toast(t("dataDictionary.backgroundStarted"));
     open.value = false;
   } catch (error) {
+    if (picker !== pathPicker) return;
     exportError.value = error instanceof DictionaryFileExistsError ? t("dataDictionary.fileExists") : t("dataDictionary.exportFailed", { error: error instanceof Error ? error.message : String(error) });
   } finally {
-    exporting.value = false;
+    if (picker === pathPicker) exporting.value = false;
   }
 }
 
@@ -453,6 +481,11 @@ async function loadProfile(): Promise<void> {
     if (!current() || !text) return;
     const parsed: unknown = JSON.parse(text);
     if (!isDictionaryProfile(parsed)) throw new Error(t("dataDictionary.profileInvalid"));
+    // Superseding a reload must leave a consistent selection if the profile fails.
+    if (loading.value === "schemas") {
+      for (const item of databases.value) item.checked = loadedDatabases.has(item.name);
+      schemasReady.value = true;
+    }
     const read = async (request: CatalogRequest) => {
       const nextDatabases = databases.value.map((item) => ({ ...item, checked: parsed.databases.includes(item.name) }));
       const selected = nextDatabases.filter((item) => item.checked).map((item) => item.name);
@@ -467,8 +500,7 @@ async function loadProfile(): Promise<void> {
     await loadCatalog("profile", read, ({ nextDatabases, nextSchemas, nextObjects }) => {
       const nextOrder = availableOrder(nextObjects, parsed.objects.map(objectKey));
       databases.value = nextDatabases;
-      schemas.value = nextSchemas;
-      schemasReady.value = true;
+      commitSchemas(nextSchemas);
       objects.value = nextObjects;
       order.value = nextOrder;
       fromProfile = true;
@@ -526,6 +558,7 @@ watch(
     previewUrl.value = "";
     if (!isOpen) return;
     databases.value = [];
+    loadedDatabases.clear();
     schemas.value = [];
     resetObjects();
     step.value = 0;
@@ -542,6 +575,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  cancelPathPicker();
   generation += 1;
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
 });

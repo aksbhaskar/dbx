@@ -2,11 +2,22 @@
 import { createApp, h, ref, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ listDatabases: vi.fn(), listSchemas: vi.fn(), listTables: vi.fn() }));
+const api = vi.hoisted(() => ({
+  listDatabases: vi.fn(),
+  listSchemas: vi.fn(),
+  listTables: vi.fn(),
+  collectDocsSnapshot: async () => ({ tables: [], warnings: [] }),
+  loadDocsAnnotations: async () => ({}),
+  applyDocsAnnotations: async (_id: string, snapshot: unknown) => snapshot,
+}));
 vi.mock("@/lib/backend/api", () => api);
 const readProfile = vi.hoisted(() => vi.fn());
+const choosePath = vi.hoisted(() => vi.fn());
+const startExport = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/docs/dataDictionaryExportTask", () => ({ startDataDictionaryExport: startExport, hasActiveDictionaryExport: () => false }));
+vi.mock("@/lib/docs/dataDictionaryPdf", () => ({ buildDataDictionaryPdf: () => new Uint8Array() }));
 vi.mock("@/lib/backend/tauriRuntime", () => ({ isTauriRuntime: () => true }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "selection.json" }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => "selection.json", save: choosePath }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: readProfile }));
 vi.mock("@/stores/connectionStore", () => ({
   useConnectionStore: () => ({ ensureConnected: vi.fn(), getConfig: () => ({ db_type: "postgres" }) }),
@@ -34,7 +45,20 @@ describe("DataDictionaryDialog catalog requests", () => {
   let host: HTMLElement;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const boxes = (section: number) => [...host.querySelectorAll("section")[section]!.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
-  const next = () => [...host.querySelectorAll("button")].find((button) => button.textContent === "dataDictionary.next")!;
+  const button = (key: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === `dataDictionary.${key}`)!;
+  const next = () => button("next");
+  const overwrite = () => host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")[1]!;
+
+  async function showFileOptions() {
+    // The picker tests do not need a PDF iframe.
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("");
+    api.listTables.mockResolvedValue([{ name: connection.value, table_type: "TABLE" }]);
+    for (let step = 0; step < 4; step++) {
+      next().click();
+      await settle();
+    }
+    expect(button("start").disabled).toBe(false);
+  }
 
   beforeEach(async () => {
     connection.value = "pg";
@@ -52,6 +76,7 @@ describe("DataDictionaryDialog catalog requests", () => {
     app.unmount();
     host.remove();
     vi.resetAllMocks();
+    vi.restoreAllMocks();
   });
 
   it("stops an obsolete scan and keeps the latest schema list", async () => {
@@ -132,5 +157,57 @@ describe("DataDictionaryDialog catalog requests", () => {
     await settle();
     expect(host.textContent).toContain("dataDictionary.schemasHeading");
     expect(next().disabled).toBe(true);
+  });
+
+  it("keeps the last complete selection when a failed profile interrupts a reload", async () => {
+    const pending = defer<string[]>();
+    api.listSchemas.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("offline"));
+    boxes(0)[1]!.click();
+    readProfile.mockResolvedValue(JSON.stringify({ version: 1, databases: ["b"], objects: [], layout: {}, fileName: "" }));
+    button("loadProfile").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("dataDictionary.loadFailed"));
+    pending.resolve(["stale"]);
+    await settle();
+    expect(boxes(0).map((input) => input.checked)).toEqual([true, false, false]);
+    expect(boxes(1).map((input) => input.closest("label")!.textContent)).toEqual(["a.public"]);
+    expect(next().disabled).toBe(false);
+  });
+
+  it("ignores an old path even after another connection has a valid selection and a pending save", async () => {
+    const old = defer<string>();
+    const current = defer<string>();
+    choosePath.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    startExport.mockReturnValue(true);
+    await showFileOptions();
+    overwrite().click();
+    button("start").click();
+    await vi.waitFor(() => expect(choosePath).toHaveBeenCalledTimes(1));
+    connection.value = "other";
+    await settle();
+    await showFileOptions();
+    overwrite().click();
+    button("start").click();
+    await vi.waitFor(() => expect(choosePath).toHaveBeenCalledTimes(2));
+    old.resolve("old.pdf");
+    await settle();
+    expect(startExport).not.toHaveBeenCalled();
+    expect(button("exporting").disabled).toBe(true);
+    current.resolve("current.pdf");
+    await settle();
+    expect(startExport).toHaveBeenCalledTimes(1);
+    expect(startExport.mock.calls[0]![0]).toMatchObject({ connectionId: "other", objects: [{ name: "other" }], outputPath: "current.pdf", overwrite: false });
+  });
+
+  it("requires a fresh picker after overwrite consent changes", async () => {
+    const pending = defer<string>();
+    choosePath.mockReturnValueOnce(pending.promise);
+    await showFileOptions();
+    button("start").click();
+    await vi.waitFor(() => expect(choosePath).toHaveBeenCalledTimes(1));
+    overwrite().click();
+    pending.resolve("stale.pdf");
+    await settle();
+    expect(startExport).not.toHaveBeenCalled();
+    expect(button("start").disabled).toBe(false);
   });
 });
