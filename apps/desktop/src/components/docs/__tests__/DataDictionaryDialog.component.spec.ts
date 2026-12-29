@@ -46,6 +46,7 @@ function defer<T>() {
 
 describe("DataDictionaryDialog catalog requests", () => {
   const connection = ref("pg");
+  const mounted = ref(true);
   let app: App;
   let host: HTMLElement;
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -66,12 +67,13 @@ describe("DataDictionaryDialog catalog requests", () => {
   }
 
   beforeEach(async () => {
+    mounted.value = true;
     connection.value = "pg";
     api.listDatabases.mockResolvedValue([{ name: "a" }, { name: "b" }, { name: "c" }]);
     api.listSchemas.mockResolvedValue(["public"]);
     host = document.createElement("div");
     document.body.appendChild(host);
-    app = createApp({ render: () => h(DataDictionaryDialog, { open: true, prefillConnectionId: connection.value, prefillDatabase: "a" }) });
+    app = createApp({ render: () => (mounted.value ? h(DataDictionaryDialog, { open: true, prefillConnectionId: connection.value, prefillDatabase: "a" }) : null) });
     app.mount(host);
     await settle();
     api.listSchemas.mockClear();
@@ -207,6 +209,19 @@ describe("DataDictionaryDialog catalog requests", () => {
     await settle();
     expect(startExport).toHaveBeenCalledTimes(1);
     expect(startExport.mock.calls[0]![0]).toMatchObject({ connectionId: "other", objects: [{ name: "other" }], outputPath: "current.pdf", overwrite: false });
+  });
+
+  it("ignores a save path returned after the dialog unmounts", async () => {
+    const pending = defer<string>();
+    choosePath.mockReturnValueOnce(pending.promise);
+    await showFileOptions();
+    button("start").click();
+    await vi.waitFor(() => expect(choosePath).toHaveBeenCalledTimes(1));
+    mounted.value = false;
+    await settle();
+    pending.resolve("stale.pdf");
+    await settle();
+    expect(startExport).not.toHaveBeenCalled();
   });
 
   it("requires a fresh picker after overwrite consent changes", async () => {
